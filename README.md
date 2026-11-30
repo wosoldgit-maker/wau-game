@@ -198,7 +198,7 @@ A Fantasy Premier League helper in `fpl/`. Upload a screenshot of your team and 
 
 **How the points are guessed:** recent form, points per game, FPL's own expected points (ep_next) and expected goal involvement (xGI), adjusted for how often the player starts, injury news and fixture difficulty. It is a guide, not a promise.
 
-**Data:** player stats and fixtures come from the official FPL API. The FPL site does not let other websites read it, so the page fetches it through a public CORS proxy (corsproxy.io, allorigins, codetabs) and keeps a copy on the phone for 3 hours. You can set your own proxy under **Settings & help**. If a file `fpl/data.json` (made by `slimFplData` in `fpl/slim.js`) is put next to the page, it is used first.
+**Data:** player stats and fixtures come from the official FPL API. The FPL site does not let other websites read it, so a GitHub Action (`.github/workflows/fpl-data.yml`, running `tools/fpl_fetch.mjs`) downloads it every 6 hours and commits it as `fpl/data.json`; the page reads that file from this site. It can also be run by hand from the repository's **Actions** tab (**Update FPL data → Run workflow**). If that file is missing or more than a day old, the page tries public CORS proxies for up to 30 seconds, then falls back to the last copy saved on the phone.
 
 **Text reading:** Tesseract.js 6.0.1 with tesseract.js-core 6.1.2 (Apache-2.0) and the English model are copied into `fpl/ocr/`, so no CDN is needed.
 

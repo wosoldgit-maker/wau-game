@@ -67,31 +67,41 @@ async function fetchLive() {
   throw lastErr || new Error('no route');
 }
 
+let dataError = null;
 async function loadData(force = false) {
   const status = $('#dataStatus');
   const cached = store.get(CACHE_KEY);
   const age = d => Date.now() - new Date(d.updated).getTime();
   let d = null, note = '';
-  if (!force && cached && age(cached) < FRESH_MS) d = cached;
-  if (!d) {
-    // a data.json next to the page (optional, e.g. written by a scheduled job)
-    try {
-      const local = await fetchJson('data.json', 8000);
-      if (local?.players?.length && age(local) < 12 * 3600e3) d = local;
-    } catch {}
-  }
+  dataError = null;
+  status.textContent = 'Loading FPL data…';
+  // 1. data.json on this site (updated every 6 hours by a GitHub Action)
+  let local = null;
+  try { local = await fetchJson('data.json?t=' + Math.floor(Date.now() / 600e3), 10000); } catch {}
+  if (local?.players?.length && age(local) < 24 * 3600e3) d = local;
+  // 2. copy saved on this phone
+  if (!d && !force && cached && age(cached) < FRESH_MS) d = cached;
+  // 3. live, through public proxies (gives up after 30 s)
   if (!d) {
     status.textContent = 'Loading live FPL data…';
-    try { d = await fetchLive(); store.set(CACHE_KEY, d); }
-    catch (e) {
-      if (cached) { d = cached; note = ' (offline copy)'; }
-    }
+    try {
+      d = await Promise.race([fetchLive(), new Promise((_, rej) => setTimeout(() => rej(new Error('timeout')), 30000))]);
+      store.set(CACHE_KEY, d);
+    } catch {}
+  }
+  // 4. anything older is better than nothing
+  if (!d) {
+    const old = [local, cached].filter(x => x?.players?.length).sort((x, y) => age(x) - age(y))[0];
+    if (old) { d = old; note = ' (older copy)'; }
   }
   if (!d) {
+    dataError = 'Could not load FPL player data. Check your internet connection and press Retry.';
     status.innerHTML = 'Could not load FPL data.<br><button id="retry">Retry</button>';
     $('#retry').onclick = () => loadData(true);
+    if ($('#ocrMsg').textContent.startsWith('Waiting')) $('#ocrMsg').textContent = '⚠️ ' + dataError;
     return;
   }
+  if (d === local) store.set(CACHE_KEY, d);
   setData(d);
   const ev = model.data.events.find(e => e.next);
   const hrs = Math.round(age(d) / 3600e3);
@@ -119,7 +129,11 @@ async function readScreenshot(file) {
     $('#preview').src = img.src;
     $('#preview').style.display = 'block';
     const w = await getWorker(new URL('ocr/', location.href).href);
-    if (!data) { msg.textContent = 'Waiting for player data…'; await waitFor(() => data); }
+    if (!data) {
+      msg.textContent = 'Waiting for player data…';
+      await waitFor(() => data || dataError);
+      if (!data) throw new Error(dataError);
+    }
     const r = await readSquadImage(w, img, data, model.startGw, (step, i, n) => {
       if (step === 'page') setP(0.08 + 0.4 * i / n, 'Finding your players…');
       else setP(0.5 + 0.48 * i / n, `Reading player ${i + 1} of ${n}…`);
@@ -139,7 +153,7 @@ async function readScreenshot(file) {
     }
   } catch (e) {
     console.error(e);
-    setP(0, '⚠️ Could not read that image (' + (e.message || e) + '). Try another screenshot of the Pick Team page.');
+    setP(0, data ? '⚠️ Could not read that image (' + (e.message || e) + '). Try another screenshot of the Pick Team page.' : '⚠️ ' + (dataError || 'Could not load FPL player data.'));
   } finally {
     setTimeout(() => { bar.style.display = 'none'; }, 800);
   }
@@ -164,7 +178,7 @@ function renderSquad() {
     for (const p of list) {
       const read = state.read[p.id]?.text;
       html += `<div class="slot"><span class="dot" style="background:${clubColor(p.team)}"></span>
-        <span class="nm">${esc(p.web)} <small>${tShort(p.team)} · ${price(p.cost)}</small>${read && norm(read) !== norm(p.web) ? `<div class="read">label: “${esc(read)}”</div>` : ''}</span></div>`;
+        <span class="nm">${esc(p.web)} <small>${tShort(p.team)} · ${price(p.cost)}</small>${read && norm(read) !== norm(p.web) && norm(read.replace(/([a-z])B/g, '$1ss')) !== norm(p.web) ? `<div class="read">label: “${esc(read)}”</div>` : ''}</span></div>`;
     }
     html += '</div>';
   }
