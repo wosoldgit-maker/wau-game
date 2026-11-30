@@ -191,6 +191,29 @@ function cropCanvas(img, box, textH, anchor, soft = false) {
   if (first >= 0) for (let y = first; y <= last; y++) for (let x = cl; x <= cr; x++) {
     if (Math.abs(L(x, y) - plate) > (soft ? 40 : 70)) out[y * W + x] = 0;
   }
+  // drop black shapes that are not letters: touching the top of the label (shirt stripes,
+  // badges) or far taller than a letter
+  if (first >= 0) {
+    const seen = new Uint8Array(W * H), stack = [];
+    for (let y = first; y <= last; y++) for (let x = cl; x <= cr; x++) {
+      const j0 = y * W + x;
+      if (out[j0] || seen[j0]) continue;
+      const comp = [];
+      let y0 = y, y1 = y;
+      stack.push(j0); seen[j0] = 1;
+      while (stack.length) {
+        const j = stack.pop(); comp.push(j);
+        const yy = (j / W) | 0, xx = j - yy * W;
+        if (yy < y0) y0 = yy; if (yy > y1) y1 = yy;
+        for (const n of [j - 1, j + 1, j - W, j + W]) {
+          const ny = (n / W) | 0, nx = n - ny * W;
+          if (ny < first || ny > last || nx < cl || nx > cr || seen[n] || out[n]) continue;
+          seen[n] = 1; stack.push(n);
+        }
+      }
+      if ((y0 <= first + 1 && y1 - y0 > th * 0.3) || y1 - y0 > th * 1.8) for (const j of comp) out[j] = 255;
+    }
+  }
   for (let j = 0; j < out.length; j++) { const i = j * 4; px[i] = px[i + 1] = px[i + 2] = out[j]; px[i + 3] = 255; }
   g.putImageData(id, 0, 0);
   return c;
@@ -221,7 +244,11 @@ function nameStrings(texts) {
     // a name cut short with "…" only gives the start of the name
     const cut = /(\.\.|…|\.,|,\.)\s*$/.test(t.trim()) && toks.length === 1;
     if (cut) { out.add(norm(toks[0]) + '*'); continue; }
-    for (const x of toks) out.add(norm(x));
+    for (const x of toks) {
+      out.add(norm(x));
+      // "ß" is often read as "B" (Groß -> GroB)
+      if (/[a-z]B/.test(x)) out.add(norm(x.replace(/([a-z])B/g, '$1ss')));
+    }
     for (let i = 0; i + 1 < toks.length; i++) out.add(norm(toks[i] + toks[i + 1]));
     out.add(norm(toks.join('')));
   }
