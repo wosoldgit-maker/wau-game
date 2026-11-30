@@ -180,10 +180,15 @@ Play it at `/darab/` on the same site, for example https://wosoldgit-maker.githu
 A Fantasy Premier League helper in `fpl/`. Upload a screenshot of your team and it suggests your best lineup, captain and transfers.
 
 **How to use**
-1. In the FPL app or website, open **Pick Team** (or Points) and take a screenshot.
-2. Press **📷 Choose screenshot** and pick it. The names are read on the phone (nothing is uploaded) and matched to real FPL players. You can also paste or drag an image in.
-3. Check the squad. Tap ✎ to fix a player that was read wrong, or an empty slot to add one by searching.
-4. Enter your money in the bank (read from the screenshot when it shows it), free transfers and how many gameweeks to look ahead, then press **Analyse my team**.
+1. In the FPL app or website, open **Pick Team** and take a screenshot showing the whole pitch and the bench.
+2. Press **📷 Choose screenshot** and pick it (or paste / drag it in). All 15 players are read from the screenshot; there is nothing to type or pick by hand.
+3. Enter your money in the bank (read from the screenshot when it shows it), free transfers and how many gameweeks to look ahead, then press **Analyse my team**.
+
+**How the screenshot is read** (on the phone, nothing is uploaded)
+1. The whole page is read a few times, cleaned in different ways, to find the player labels: each one has a next-fixture line such as "CHE (H)".
+2. The pitch layout fills any label that wasn't found: the goalkeeper is in the middle, each row is spread evenly, and there are 4 on the bench.
+3. Each label's name and fixture are cut out, enlarged, turned into clean black-on-white text and read again one at a time.
+4. The fixture gives the player's club ("CHE (H)" = the team at home to Chelsea) and the row gives the position, so a name that is cut short ("Dewsbury-…") or half read still matches the right player.
 
 **What you get**
 - **Summary**: the recommended move for the next gameweek (save the transfer, make 1, or make 2 even with a −4 hit), expected points, best formation, captain, and players with injury or suspension news.
@@ -195,10 +200,11 @@ A Fantasy Premier League helper in `fpl/`. Upload a screenshot of your team and 
 
 **Data:** player stats and fixtures come from the official FPL API. The FPL site does not let other websites read it, so the page fetches it through a public CORS proxy (corsproxy.io, allorigins, codetabs) and keeps a copy on the phone for 3 hours. You can set your own proxy under **Settings & help**. If a file `fpl/data.json` (made by `slimFplData` in `fpl/slim.js`) is put next to the page, it is used first.
 
-**Text reading:** Tesseract.js 6.0.1 with tesseract.js-core 6.1.2 (Apache-2.0) and the English model are copied into `fpl/ocr/`, so no CDN is needed. Each screenshot is read in 4 passes (dark text, white text, plain and inverted grey) to catch names on light and dark labels.
+**Text reading:** Tesseract.js 6.0.1 with tesseract.js-core 6.1.2 (Apache-2.0) and the English model are copied into `fpl/ocr/`, so no CDN is needed.
 
-- `fpl/engine.js`: name matching, points model, best XI and transfer search (no page code, can run in Node)
-- `fpl/app.js`: the page: loading data, reading the screenshot, squad editor and results
+- `fpl/engine.js`: finding player slots, matching names, points model, best XI and transfer search (no page code, can run in Node)
+- `fpl/reader.js`: image clean-up and text reading with Tesseract
+- `fpl/app.js`: the page: loading data, reading the screenshot and showing the results
 - `fpl/slim.js`: shrinks the FPL API data to what the app needs
 
 Selling prices are taken as the current price; your real selling price can be a little lower if a player's price has risen since you bought them.

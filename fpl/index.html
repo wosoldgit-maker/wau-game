@@ -41,11 +41,9 @@ button:disabled { opacity: .5; cursor: default; }
 .posgroup { margin-top: 8px; }
 .posgroup > .lbl { font-size: 12px; color: var(--muted); text-transform: uppercase; letter-spacing: .6px; margin: 8px 0 4px; }
 .slot { display: flex; align-items: center; gap: 8px; padding: 7px 8px; background: var(--panel2); border-radius: 10px; margin-bottom: 5px; }
-.slot.empty { background: transparent; border: 1px dashed var(--line); color: var(--muted); cursor: pointer; }
 .slot .nm { font-weight: 600; flex: 1; min-width: 0; overflow: hidden; text-overflow: ellipsis; white-space: nowrap; }
 .slot .nm small { color: var(--muted); font-weight: 400; }
 .slot .read { font-size: 11px; color: var(--muted); }
-.slot button { padding: 5px 9px; font-size: 13px; background: #4a2563; }
 .dot { width: 22px; height: 22px; border-radius: 50%; flex: none; border: 2px solid rgba(255,255,255,.6); }
 .row { display: flex; gap: 10px; flex-wrap: wrap; align-items: end; }
 .row label { font-size: 12px; color: var(--muted); display: flex; flex-direction: column; gap: 4px; flex: 1; min-width: 90px; }
@@ -102,13 +100,6 @@ input, select { font: inherit; background: var(--panel2); color: var(--text); bo
 .note { font-size: 12px; color: var(--muted); }
 .warnbox { background: rgba(255,176,32,.12); border: 1px solid var(--warn); border-radius: 10px; padding: 8px 10px; font-size: 13px; margin: 8px 0; }
 .hidden { display: none !important; }
-#modal { position: fixed; inset: 0; background: rgba(0,0,0,.6); z-index: 20; display: flex; align-items: flex-end; justify-content: center; }
-#modal .sheet { background: var(--panel); width: 100%; max-width: 560px; max-height: 85vh; border-radius: 16px 16px 0 0; padding: 14px; display: flex; flex-direction: column; gap: 8px; }
-#modal .list { overflow-y: auto; flex: 1; }
-#modal .opt { display: flex; gap: 8px; align-items: center; padding: 9px 6px; border-bottom: 1px solid var(--line); cursor: pointer; }
-#modal .opt:hover { background: var(--panel2); }
-#modal .opt .nm { flex: 1; }
-#modal .opt .nm small { color: var(--muted); }
 details summary { cursor: pointer; color: var(--muted); font-size: 13px; }
 </style>
 </head>
@@ -120,10 +111,10 @@ details summary { cursor: pointer; color: var(--muted); font-size: 13px; }
   </header>
 
   <div class="card">
-    <h2>1. Upload your team <small>Pick Team or Points screen</small></h2>
+    <h2>1. Upload your team <small>Pick Team screen</small></h2>
     <label class="drop" id="drop">
       <b>📷 Choose screenshot</b>
-      Take a screenshot of your team in the FPL app or website, then pick it here.
+      In the FPL app or website open <b style="display:inline;font-size:inherit">Pick Team</b>, take a screenshot showing the whole pitch and bench, then pick it here.
       <input type="file" id="file" accept="image/*">
     </label>
     <img id="preview" alt="Your screenshot">
@@ -132,12 +123,8 @@ details summary { cursor: pointer; color: var(--muted); font-size: 13px; }
   </div>
 
   <div class="card" id="squadCard">
-    <h2>2. Check your squad <small id="squadCount">0/15</small></h2>
-    <div class="note">Tap ✎ to fix a player that was read wrong, or an empty slot to add one.</div>
+    <h2>2. Your squad <small id="squadCount">0/15</small></h2>
     <div id="squad"></div>
-    <div class="row" style="margin-top:10px">
-      <button id="clearSquad">Clear</button>
-    </div>
   </div>
 
   <div class="card">
@@ -167,21 +154,10 @@ details summary { cursor: pointer; color: var(--muted); font-size: 13px; }
   <div class="card">
     <details>
       <summary>Settings &amp; help</summary>
-      <p class="note">The screenshot is read on your phone. Nothing is uploaded. Player stats and fixtures come from the official Fantasy Premier League data. The FPL site doesn't let other websites read it directly, so it is fetched through a public CORS proxy. If loading fails, try again later or enter your own proxy below (the FPL address is added to the end).</p>
+      <p class="note">The screenshot is read on your phone. Nothing is uploaded. Each player's label is found on the pitch, then the name and next fixture under it are read; the fixture tells which club the player is at, so even a half-read name is matched to the right player. Player stats and fixtures come from the official Fantasy Premier League data. The FPL site doesn't let other websites read it directly, so it is fetched through a public CORS proxy. If loading fails, try again later or enter your own proxy below (the FPL address is added to the end).</p>
       <label class="note">Custom proxy prefix<input id="proxy" placeholder="https://my-proxy.example/?url="></label>
       <p class="note">How the points are guessed: recent form, points per game, FPL's own expected points and expected goal involvement (xGI), adjusted for how often the player starts, injury news and fixture difficulty. It is a guide, not a promise.</p>
     </details>
-  </div>
-</div>
-
-<div id="modal" class="hidden">
-  <div class="sheet">
-    <div class="row" style="align-items:center">
-      <input id="search" placeholder="Search player or team" autocomplete="off">
-      <button id="closeModal">✕</button>
-    </div>
-    <div class="note" id="searchNote"></div>
-    <div class="list" id="searchList"></div>
   </div>
 </div>
 

@@ -1,5 +1,6 @@
 import { slimFplData } from './slim.js';
-import { POS, QUOTA, norm, buildNameIndex, matchPlayers, squadFromMatches, findBank, makeModel, analyse } from './engine.js';
+import { POS, QUOTA, norm, findBank, makeModel, analyse } from './engine.js';
+import { getWorker, loadImage, readSquadImage } from './reader.js';
 
 const $ = s => document.querySelector(s);
 const API = 'https://fantasy.premierleague.com/api/';
@@ -17,7 +18,7 @@ const store = {
   set(k, v) { try { localStorage.setItem(k, JSON.stringify(v)); } catch {} },
 };
 
-let data = null, model = null, nameIndex = null;
+let data = null, model = null;
 const state = Object.assign({ squad: [], read: {}, bank: 0, ft: 1, horizon: 5, proxy: '' }, store.get(STATE_KEY) || {});
 const save = () => store.set(STATE_KEY, state);
 
@@ -102,121 +103,43 @@ async function loadData(force = false) {
 function setData(d) {
   data = d;
   model = makeModel(d);
-  nameIndex = buildNameIndex(d.players);
   state.squad = state.squad.filter(id => model.byId.has(id));
   renderSquad();
 }
 
-// ---------- OCR ----------
-let worker = null;
-async function getWorker(onProgress) {
-  if (worker) return worker;
-  const base = new URL('ocr/', location.href).href;
-  worker = await Tesseract.createWorker('eng', 1, {
-    workerPath: base + 'worker.min.js',
-    corePath: base,
-    langPath: base.replace(/\/$/, ''),
-    logger: m => onProgress?.(m),
-  });
-  return worker;
-}
-
-function loadImage(file) {
-  return new Promise((res, rej) => {
-    const img = new Image();
-    img.onload = () => res(img);
-    img.onerror = rej;
-    img.src = URL.createObjectURL(file);
-  });
-}
-
-// Black-and-white copies of the screenshot, each tuned for one kind of text:
-//  dark:  only dark pixels kept (dark names on white plates)
-//  white: only white pixels kept (white names on dark plates)
-//  grey:  plain greyscale at the original size
-//  inv:   inverted greyscale with stretched contrast
-const PASSES = [
-  { mode: 'dark', width: 1600 },
-  { mode: 'white', width: 1600 },
-  { mode: 'grey', width: 0 },
-  { mode: 'inv', width: 1400 },
-];
-function prepCanvas(img, { mode, width }) {
-  const target = width || Math.min(2000, Math.max(800, img.naturalWidth));
-  const scale = target / img.naturalWidth;
-  const c = document.createElement('canvas');
-  c.width = Math.round(img.naturalWidth * scale);
-  c.height = Math.round(img.naturalHeight * scale);
-  const g = c.getContext('2d', { willReadFrequently: true });
-  g.imageSmoothingQuality = 'high';
-  g.drawImage(img, 0, 0, c.width, c.height);
-  const id = g.getImageData(0, 0, c.width, c.height);
-  const px = id.data;
-  for (let i = 0; i < px.length; i += 4) {
-    const r = px[i], gr = px[i + 1], b = px[i + 2];
-    let v;
-    if (mode === 'dark') v = Math.max(r, gr, b) < 100 ? 0 : 255;
-    else if (mode === 'white') v = Math.min(r, gr, b) > 170 ? 0 : 255;
-    else {
-      v = 0.299 * r + 0.587 * gr + 0.114 * b;
-      if (mode === 'inv') { v = 255 - v; v = v < 90 ? 0 : v > 200 ? 255 : (v - 90) * 255 / 110; }
-    }
-    px[i] = px[i + 1] = px[i + 2] = v;
-  }
-  g.putImageData(id, 0, 0);
-  return c;
-}
-
-function linesFrom(result, pass) {
-  const out = [];
-  for (const b of result.data.blocks || []) for (const p of b.paragraphs || []) for (const l of p.lines || []) {
-    out.push({ text: l.text.trim(), y: l.bbox.y0, x: (l.bbox.x0 + l.bbox.x1) / 2, h: l.bbox.y1 - l.bbox.y0, pass });
-  }
-  if (!out.length && result.data.text) for (const t of result.data.text.split('\n')) out.push({ text: t, y: 0, x: 0 });
-  return out;
-}
-
+// ---------- reading the screenshot ----------
 async function readScreenshot(file) {
   const bar = $('#prog'), msg = $('#ocrMsg');
   bar.style.display = 'block';
   const setP = (f, t) => { bar.firstElementChild.style.width = Math.round(f * 100) + '%'; if (t) msg.textContent = t; };
-  let phase = 0; // 0 = loading, then the pass number
   setP(0.02, 'Getting the text reader ready (first time takes a few seconds)…');
+  $('#results').classList.add('hidden');
   try {
     const img = await loadImage(file);
     $('#preview').src = img.src;
     $('#preview').style.display = 'block';
-    const w = await getWorker(m => {
-      if (m.status === 'recognizing text') setP(0.1 + (phase - 1) * 0.225 + m.progress * 0.225);
-      else if (phase === 0) setP(0.1);
-    });
+    const w = await getWorker(new URL('ocr/', location.href).href);
     if (!data) { msg.textContent = 'Waiting for player data…'; await waitFor(() => data); }
-    const lines = [];
-    await w.setParameters({ tessedit_pageseg_mode: '11' });
-    for (let i = 0; i < PASSES.length; i++) {
-      phase = i + 1;
-      setP(0.1 + i * 0.225, `Reading names (pass ${i + 1} of ${PASSES.length})…`);
-      const r = await w.recognize(prepCanvas(img, PASSES[i]), {}, { text: true, blocks: true });
-      lines.push(...linesFrom(r, i));
-    }
-    const allText = lines.map(l => l.text).join('\n');
-    
-    const matches = matchPlayers(lines, data.players, nameIndex, data.teams);
-    const ids = squadFromMatches(matches);
-    state.squad = ids;
+    const r = await readSquadImage(w, img, data, model.startGw, (step, i, n) => {
+      if (step === 'page') setP(0.08 + 0.4 * i / n, 'Finding your players…');
+      else setP(0.5 + 0.48 * i / n, `Reading player ${i + 1} of ${n}…`);
+    });
+    state.squad = r.ids;
     state.read = {};
-    for (const m of matches) if (ids.includes(m.p.id)) state.read[m.p.id] = m.text;
-    const bank = findBank(allText);
+    for (const p of r.picks) state.read[p.id] = { text: p.slot?.raw?.name?.[0]?.trim() || p.text || '', conf: p.conf };
+    const bank = findBank(r.lines.map(l => l.text).join('\n'));
     if (bank != null && bank >= 0 && bank < 100) { state.bank = bank; $('#bank').value = bank.toFixed(1); }
     save();
     renderSquad();
-    setP(1, ids.length === 15
-      ? '✅ Found all 15 players. Check them below, then press Analyse.'
-      : `Found ${ids.length} of 15 players. Add the missing ones below.`);
-    $('#squadCard').scrollIntoView({ behavior: 'smooth', block: 'start' });
+    if (r.ids.length === 15) {
+      setP(1, '✅ Read all 15 players from your screenshot.');
+      $('#squadCard').scrollIntoView({ behavior: 'smooth', block: 'start' });
+    } else {
+      setP(1, `⚠️ Only ${r.ids.length} of 15 players could be read. Please upload a screenshot of the Pick Team page showing the whole pitch and bench.`);
+    }
   } catch (e) {
     console.error(e);
-    setP(0, '⚠️ Could not read that image (' + (e.message || e) + '). You can still add players by hand below.');
+    setP(0, '⚠️ Could not read that image (' + (e.message || e) + '). Try another screenshot of the Pick Team page.');
   } finally {
     setTimeout(() => { bar.style.display = 'none'; }, 800);
   }
@@ -226,77 +149,27 @@ function waitFor(fn) {
   return new Promise(res => { const t = setInterval(() => { if (fn()) { clearInterval(t); res(); } }, 200); });
 }
 
-// ---------- squad editor ----------
+// ---------- squad (read from the screenshot) ----------
 function renderSquad() {
   const box = $('#squad');
   if (!model) { box.innerHTML = '<div class="note">Loading…</div>'; return; }
   const players = state.squad.map(id => model.byId.get(id)).filter(Boolean);
+  $('#squadCount').textContent = players.length + '/15';
+  $('#analyse').disabled = players.length < 15;
+  if (!players.length) { box.innerHTML = '<div class="note">Upload a screenshot to see your squad here.</div>'; return; }
   let html = '';
   for (const pos of [1, 2, 3, 4]) {
     const list = players.filter(p => p.pos === pos);
-    html += `<div class="posgroup"><div class="lbl">${{ 1: 'Goalkeepers', 2: 'Defenders', 3: 'Midfielders', 4: 'Forwards' }[pos]} (${list.length}/${QUOTA[pos]})</div>`;
+    html += `<div class="posgroup"><div class="lbl">${{ 1: 'Goalkeepers', 2: 'Defenders', 3: 'Midfielders', 4: 'Forwards' }[pos]}</div>`;
     for (const p of list) {
-      const read = state.read[p.id];
+      const read = state.read[p.id]?.text;
       html += `<div class="slot"><span class="dot" style="background:${clubColor(p.team)}"></span>
-        <span class="nm">${esc(p.web)} <small>${tShort(p.team)} · ${price(p.cost)}</small>${read && norm(read) !== norm(p.web) ? `<div class="read">read as “${esc(read)}”</div>` : ''}</span>
-        <button data-edit="${p.id}">✎</button><button data-del="${p.id}">✕</button></div>`;
+        <span class="nm">${esc(p.web)} <small>${tShort(p.team)} · ${price(p.cost)}</small>${read && norm(read) !== norm(p.web) ? `<div class="read">label: “${esc(read)}”</div>` : ''}</span></div>`;
     }
-    for (let i = list.length; i < QUOTA[pos]; i++) html += `<div class="slot empty" data-add="${pos}">＋ Add ${POS[pos]}</div>`;
     html += '</div>';
   }
   box.innerHTML = html;
-  $('#squadCount').textContent = players.length + '/15';
-  $('#analyse').disabled = players.length < 11;
-  const clubs = {};
-  for (const p of players) clubs[p.team] = (clubs[p.team] || 0) + 1;
-  const over = Object.entries(clubs).filter(([, n]) => n > 3).map(([t]) => tShort(+t));
-  if (over.length) box.insertAdjacentHTML('beforeend', `<div class="warnbox">More than 3 players from ${over.join(', ')}. One of them is probably read wrong.</div>`);
 }
-
-$('#squad').addEventListener('click', e => {
-  const t = e.target.closest('[data-edit],[data-del],[data-add]');
-  if (!t) return;
-  if (t.dataset.del) { state.squad = state.squad.filter(id => id !== +t.dataset.del); save(); renderSquad(); }
-  else if (t.dataset.edit) { const p = model.byId.get(+t.dataset.edit); openPicker(p.pos, p.id); }
-  else openPicker(+t.dataset.add, null);
-});
-$('#clearSquad').onclick = () => { if (confirm('Remove all players?')) { state.squad = []; state.read = {}; save(); renderSquad(); } };
-
-let pick = null;
-function openPicker(pos, replaceId) {
-  pick = { pos, replaceId };
-  $('#modal').classList.remove('hidden');
-  $('#search').value = '';
-  $('#searchNote').textContent = replaceId ? `Replace ${model.byId.get(replaceId).web} with:` : `Add a ${POS[pos]}:`;
-  renderPicker();
-  setTimeout(() => $('#search').focus(), 50);
-}
-function renderPicker() {
-  const q = $('#search').value.trim().toLowerCase().normalize('NFD').replace(/[̀-ͯ]/g, '');
-  const inSquad = new Set(state.squad);
-  const list = data.players
-    .filter(p => p.pos === pick.pos && !inSquad.has(p.id))
-    .filter(p => !q || (p.web + ' ' + p.first + ' ' + p.second + ' ' + tShort(p.team) + ' ' + model.teamById.get(p.team)?.name)
-      .toLowerCase().normalize('NFD').replace(/[̀-ͯ]/g, '').includes(q))
-    .sort((a, b) => b.own - a.own)
-    .slice(0, 60);
-  $('#searchList').innerHTML = list.map(p => `<div class="opt" data-id="${p.id}"><span class="dot" style="background:${clubColor(p.team)}"></span>
-    <span class="nm">${esc(p.web)} <small>${esc(p.first)} ${esc(p.second)} · ${tShort(p.team)}</small></span><span>${price(p.cost)}</span></div>`).join('')
-    || '<div class="note">No players found.</div>';
-}
-$('#search').oninput = renderPicker;
-$('#closeModal').onclick = () => $('#modal').classList.add('hidden');
-$('#modal').onclick = e => { if (e.target.id === 'modal') $('#modal').classList.add('hidden'); };
-$('#searchList').onclick = e => {
-  const o = e.target.closest('[data-id]');
-  if (!o) return;
-  const id = +o.dataset.id;
-  if (pick.replaceId) state.squad = state.squad.map(x => x === pick.replaceId ? id : x);
-  else state.squad.push(id);
-  delete state.read[pick.replaceId];
-  save(); renderSquad();
-  $('#modal').classList.add('hidden');
-};
 
 // ---------- upload ----------
 const drop = $('#drop');

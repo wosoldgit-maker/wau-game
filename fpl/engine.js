@@ -143,6 +143,356 @@ export function findBank(text) {
   return m ? parseFloat(m[1].replace(',', '.')) : null;
 }
 
+// ---------- reading a squad from a screenshot (slot based) ----------
+// On the Pick Team screen every player has a label: name, then next fixture ("CHE (H)").
+// The fixture is easy to read and tells us the player's club, the label's row tells us
+// the position, so the name only has to be the closest one among a handful of players.
+
+const nameKeys = p => {
+  const parts = String(p.web).split(/[.\s]+/).filter(Boolean);
+  return [...new Set([norm(p.web), norm(parts[parts.length - 1]), norm(p.second), norm(p.first + p.second),
+    ...String(p.second).split(/[\s-]+/).map(norm)])].filter(k => k.length >= 3);
+};
+
+// How well a read string fits a player, 0..1
+export function nameScore(strings, p) {
+  const keys = p._keys || (p._keys = nameKeys(p));
+  let best = 0;
+  for (let s of strings) {
+    // "Hughess…": the shown part is the start of a longer name
+    if (s.endsWith('*')) {
+      s = s.slice(0, -1);
+      if (s.length < 3) continue;
+      for (const k of keys) {
+        if (k.length <= s.length) continue;
+        const sc = similarity(s, k.slice(0, s.length)) * (0.9 + 0.08 * Math.min(1, s.length / 6));
+        if (sc > best) best = sc;
+      }
+      continue;
+    }
+    if (s.length < 2) continue;
+    for (const k of keys) {
+      let sc = similarity(s, k);
+      if (s.length >= 4 && (k.startsWith(s) || k.includes(s))) sc = Math.max(sc, 0.68 + 0.17 * s.length / k.length);
+      if (k.length >= 4 && s.includes(k)) sc = Math.max(sc, 0.8 + 0.15 * k.length / s.length);
+      if (sc > best) best = sc;
+    }
+  }
+  return best;
+}
+
+const FIX_RE = /^\(?([HAha])\)?[,.;:]?$/;
+
+function teamCode(tok, shorts) {
+  const t = tok.toUpperCase().replace(/[^A-Z]/g, '');
+  if (t.length < 2 || t.length > 4) return null;
+  if (shorts.has(t)) return t;
+  // one wrong letter is fine if only one club fits
+  let best = null, n = 0;
+  for (const s of shorts) if (s.length === 3 && t.length === 3 && [0, 1, 2].filter(i => s[i] !== t[i]).length === 1) { best = s; n++; }
+  return n === 1 ? best : null;
+}
+
+// Every "XXX (H)" in the text, with its position.
+export function findFixtureAnchors(lines, teams) {
+  const shorts = new Set(teams.map(t => t.short.toUpperCase()));
+  const out = [];
+  for (const line of lines) {
+    const ws = line.words || [];
+    for (let i = 0; i < ws.length; i++) {
+      const w = ws[i];
+      let code = null, home = null, box = null;
+      const glued = w.text.match(/^([A-Za-z]{3})\(?([HAha])\)?[,.]?$/);
+      if (glued && w.text.includes('(')) { code = teamCode(glued[1], shorts); home = glued[2].toUpperCase() === 'H'; box = w; }
+      else if (i + 1 < ws.length && FIX_RE.test(ws[i + 1].text)) {
+        code = teamCode(w.text, shorts);
+        home = ws[i + 1].text.replace(/[^HAha]/g, '').toUpperCase() === 'H';
+        box = { x0: w.x0, y0: Math.min(w.y0, ws[i + 1].y0), x1: ws[i + 1].x1, y1: Math.max(w.y1, ws[i + 1].y1) };
+      }
+      if (!code) continue;
+      const h = Math.max(4, box.y1 - box.y0);
+      const fix = { code, home, x0: box.x0, x1: box.x1 };
+      // a double gameweek shows two fixtures side by side in one label
+      const prev = out[out.length - 1];
+      if (prev && prev.pass === line.pass && Math.abs(prev.y0 - box.y0) < h * 0.6 && box.x0 - prev.x1 < h * 1.2 && box.x0 > prev.x0) {
+        prev.fixtures.push(fix); prev.x1 = box.x1; prev.cx = (prev.x0 + prev.x1) / 2; continue;
+      }
+      out.push({ pass: line.pass, fixtures: [fix], x0: box.x0, x1: box.x1, y0: box.y0, y1: box.y1, h, cx: (box.x0 + box.x1) / 2 });
+    }
+  }
+  return out;
+}
+
+// Same label read in several passes -> one slot.
+function mergeAnchors(anchors) {
+  const slots = [];
+  for (const a of anchors.sort((p, q) => q.fixtures.length - p.fixtures.length)) {
+    const s = slots.find(s => Math.abs(s.cy - (a.y0 + a.y1) / 2) < Math.max(s.h, a.h) * 0.8 && Math.abs(s.cx - a.cx) < Math.max(s.h, a.h) * 1.5);
+    if (s) { s.votes.push(a); continue; }
+    slots.push({ cx: a.cx, cy: (a.y0 + a.y1) / 2, y0: a.y0, h: a.h, w: a.x1 - a.x0, votes: [a] });
+  }
+  for (const s of slots) {
+    // most common reading of the fixture(s)
+    const tally = new Map();
+    for (const v of s.votes) { const k = v.fixtures.map(f => f.code + (f.home ? 'H' : 'A')).join(','); tally.set(k, (tally.get(k) || 0) + 1); }
+    const key = [...tally.entries()].sort((a, b) => b[1] - a[1] || b[0].length - a[0].length)[0][0];
+    s.fixtures = key.split(',').map(k => ({ code: k.slice(0, -1), home: k.endsWith('H') }));
+    s.h = s.votes.reduce((m, v) => m + v.h, 0) / s.votes.length;
+    s.y0 = Math.min(...s.votes.map(v => v.y0));
+  }
+  return slots;
+}
+
+// Clubs that could play the shown fixture(s).
+function teamsForFixtures(fixtures, data, startGw) {
+  const byShort = new Map(data.teams.map(t => [t.short.toUpperCase(), t.id]));
+  for (const gw of [startGw, startGw + 1, startGw - 1, startGw + 2]) {
+    let set = null;
+    for (const f of fixtures) {
+      const opp = byShort.get(f.code);
+      const found = new Set();
+      for (const [ev, h, a] of data.fixtures) {
+        if (ev !== gw) continue;
+        if (f.home && a === opp) found.add(h);
+        if (!f.home && h === opp) found.add(a);
+      }
+      set = set ? new Set([...set].filter(x => found.has(x))) : found;
+    }
+    if (set && set.size) return set;
+  }
+  return null;
+}
+
+export function rowsOf(slots) {
+  const sorted = slots.slice().sort((a, b) => a.cy - b.cy);
+  const rows = [];
+  for (const s of sorted) {
+    const r = rows[rows.length - 1];
+    if (r && Math.abs(r.cy - s.cy) < s.h * 1.5) { r.slots.push(s); r.cy = r.slots.reduce((m, x) => m + x.cy, 0) / r.slots.length; }
+    else rows.push({ cy: s.cy, slots: [s] });
+  }
+  for (const r of rows) r.slots.sort((a, b) => a.cx - b.cx);
+  return rows;
+}
+
+// Step 1: where are the 15 player labels? Uses fixture labels ("CHE (H)") and names read
+// confidently anywhere on the page. Returns slots with a box for the name and the fixture.
+export function proposeSlots(lines, data, imgW = 0) {
+  const slots = mergeAnchors(findFixtureAnchors(lines, data.teams)).map(s => ({ ...s, src: 'fixture' }));
+  // names read on the page whose label had no fixture found under it
+  const index = buildNameIndex(data.players);
+  const teamWords = new Set(data.teams.flatMap(t => [norm(t.short), norm(t.name)]));
+  // the pitch area, from the fixture labels (names outside it, e.g. a sidebar, are ignored)
+  const xs = slots.map(s => s.cx);
+  const spanX = xs.length >= 5 ? [Math.min(...xs), Math.max(...xs)] : null;
+  const hs = slots.map(s => s.h).sort((a, b) => a - b);
+  const medH = hs.length ? hs[hs.length >> 1] : 0;
+  // every label is the same size: fix readings with a box that is too tall or short
+  for (const s of slots) if (Math.abs(s.h - medH) > medH * 0.2) { s.h = medH; s.y0 = s.cy - medH / 2; }
+  for (const line of lines) for (const w of line.words || []) {
+    const n = norm(w.text);
+    if (n.length < 4 || STOP.has(n) || teamWords.has(n)) continue;
+    const exact = index.has(n);
+    if (!exact) continue;
+    const wh = Math.max(4, w.y1 - w.y0), cx = (w.x0 + w.x1) / 2;
+    // a word much bigger or smaller than the labels is not a label
+    if (medH && (wh > medH * 1.8 || wh < medH * 0.5)) continue;
+    const h = medH || wh * 0.9;
+    if (spanX) {
+      const padX = (spanX[1] - spanX[0]) * 0.15 + h * 3;
+      if (cx < spanX[0] - padX || cx > spanX[1] + padX) continue;
+    }
+    const near = slots.find(s => Math.abs(s.cx - cx) < Math.max(s.h * 2.5, (w.x1 - w.x0) / 2) && w.y1 <= s.y0 + s.h && w.y1 > s.y0 - s.h * 3.6);
+    if (near) continue;
+    const dup = slots.find(s => s.src === 'name' && Math.abs(s.cx - cx) < h * 2.5 && Math.abs(s.nameY1 - w.y1) < h);
+    if (dup) continue;
+    // the fixture label sits just under the name
+    slots.push({ src: 'name', cx, h, y0: w.y1 + h * 0.3, cy: w.y1 + h * 0.85, nameY1: w.y1, fixtures: null, votes: [] });
+  }
+  completeLayout(slots, imgW);
+  const rows = rowsOf(slots);
+  // labels in one row line up: give slots found by name the row's fixture-based geometry
+  for (const r of rows) {
+    const fixed = r.slots.filter(s => s.src === 'fixture');
+    if (!fixed.length) continue;
+    for (const s of r.slots) if (s.src !== 'fixture') {
+      const g = copyGeometry({}, { slots: fixed }, 0);
+      s.h = g.h; s.y0 = g.y0; s.cy = g.cy; s.layoutOf = null;
+      if (s.src === 'name') s.src = 'name-fixed';
+    }
+  }
+  for (const r of rows) r.slots.forEach((s, i) => {
+    const gaps = [];
+    if (i > 0) gaps.push(s.cx - r.slots[i - 1].cx);
+    if (i + 1 < r.slots.length) gaps.push(r.slots[i + 1].cx - s.cx);
+    s.halfW = Math.min(gaps.length ? Math.min(...gaps) / 2 : s.h * 5, s.h * 5.5);
+    s.nameBox = { x0: s.cx - s.halfW * 0.98, x1: s.cx + s.halfW * 0.98, y0: s.y0 - s.h * 3.3, y1: s.y0 - s.h * 0.05 };
+    s.fixBox = (s.src === 'name' || s.layoutOf === 'name')
+      ? { x0: s.cx - s.halfW * 0.98, x1: s.cx + s.halfW * 0.98, y0: s.nameY1 + s.h * 0.5, y1: s.nameY1 + s.h * 2.3 }
+      : { x0: s.cx - s.halfW * 0.98, x1: s.cx + s.halfW * 0.98, y0: s.y0 - s.h * 0.35, y1: s.y0 + s.h * 1.45 };
+  });
+  return slots;
+}
+
+// The pitch is laid out evenly: the goalkeeper in the middle, each row spread across the
+// pitch, 4 players on the bench. If a label wasn't found, work out where it must be:
+// try the usual ways of spreading equal-width labels across a row and keep the one that
+// fits every label that was found.
+// A slot added from the layout takes its height and vertical position from its row
+// (shifted by dy), copying the kind of slot most of the row is (fixture- or name-based).
+function copyGeometry(slot, row, dy) {
+  const avg = (list, k) => list.reduce((m, s) => m + s[k], 0) / list.length;
+  const named = row.slots.filter(s => s.src === 'name');
+  const fixed = row.slots.filter(s => s.src !== 'name');
+  slot.h = avg(row.slots, 'h');
+  if (named.length > fixed.length) {
+    slot.layoutOf = 'name';
+    slot.nameY1 = avg(named, 'nameY1') + dy;
+    slot.y0 = avg(named, 'y0') + dy;
+    slot.cy = avg(named, 'cy') + dy;
+  } else {
+    slot.y0 = avg(fixed, 'y0') + dy;
+    slot.cy = avg(fixed, 'cy') + dy;
+  }
+  return slot;
+}
+
+function rowPositions(n, W, lw, mode, left) {
+  const free = W - n * lw;
+  const out = [];
+  for (let i = 0; i < n; i++) {
+    let x;
+    if (mode === 0) x = free / (n + 1) * (i + 1) + lw * (i + 0.5);      // space-evenly
+    else if (mode === 1) x = free / n * (i + 0.5) + lw * (i + 0.5);     // space-around
+    else x = n > 1 ? free / (n - 1) * i + lw * (i + 0.5) : W / 2;      // space-between
+    out.push(left + x);
+  }
+  return out;
+}
+
+function fitRow(row, pos) {
+  const d = pos.length > 1 ? pos[1] - pos[0] : Infinity;
+  const tol = Math.min(d * 0.25, row.slots[0].h * 2.5);
+  const taken = new Set(), at = new Map();
+  let err = 0;
+  for (const s of row.slots) {
+    let bi = -1, be = Infinity;
+    pos.forEach((p, i) => { const e = Math.abs(p - s.cx); if (e < be && !taken.has(i)) { be = e; bi = i; } });
+    if (bi < 0 || be > tol) return null;
+    taken.add(bi); err += be / s.h; at.set(s, bi);
+  }
+  return { pos, taken, err, at };
+}
+
+function completeLayout(slots, imgW) {
+  let rows = rowsOf(slots);
+  // goalkeeper label not found: it sits in the middle, one row-gap above the defenders
+  if (rows.length === 4 && rows[0].slots.length > 1 && imgW) {
+    const gap = rows[1].cy - rows[0].cy;
+    slots.push(copyGeometry({ src: 'layout', cx: imgW / 2, fixtures: null, votes: [] }, rows[0], -gap));
+    rows = rowsOf(slots);
+  }
+  if (rows.length !== 5 || rows[0].slots.length !== 1) return;
+  const C = rows[0].slots[0].cx;
+  const W = imgW && Math.abs(imgW / 2 - C) < imgW * 0.06 ? imgW : 2 * Math.min(C, imgW ? imgW - C : C);
+  const left = C - W / 2;
+  const pitch = rows.slice(1, 4), bench = rows[4];
+  const lim = [[3, 5], [2, 5], [1, 3]];
+  let best = null;
+  for (let mode = 0; mode < 3; mode++) for (let lw = 0; lw <= W * 0.3; lw += W * 0.004) {
+    const bf = bench.slots.length <= 4 ? fitRow(bench, rowPositions(4, W, lw, mode, left)) : null;
+    if (!bf) continue;
+    for (let a = lim[0][0]; a <= lim[0][1]; a++) for (let b = lim[1][0]; b <= lim[1][1]; b++) {
+      const c = 10 - a - b;
+      if (c < lim[2][0] || c > lim[2][1]) continue;
+      const ns = [a, b, c];
+      if (ns.some((n, i) => n < pitch[i].slots.length)) continue;
+      const fits = ns.map((n, i) => fitRow(pitch[i], rowPositions(n, W, lw, mode, left)));
+      if (fits.some(f => !f)) continue;
+      const err = fits.reduce((m, f) => m + f.err, bf.err);
+      if (!best || err < best.err) best = { fits, bf, err };
+    }
+  }
+  if (!best) return;
+  const add = (row, f) => {
+    // found labels: use the fitted centre (a partly read word can be off-centre)
+    for (const [sl, i] of f.at) sl.cx = f.pos[i];
+    f.pos.forEach((x, i) => {
+      if (!f.taken.has(i)) slots.push(copyGeometry({ src: 'layout', cx: x, fixtures: null, votes: [] }, row, 0));
+    });
+  };
+  best.fits.forEach((f, i) => add(pitch[i], f));
+  add(bench, best.bf);
+}
+
+// Reads "CHE (H)" (one or two fixtures) from a cropped fixture label.
+export function parseFixtures(text, teams) {
+  const shorts = new Set(teams.map(t => t.short.toUpperCase()));
+  const out = [];
+  const re = /([A-Za-z]{3})\s*[\(\[{]?\s*([HAha])\s*[\)\]}]/g;
+  let m;
+  while ((m = re.exec(text))) {
+    const code = teamCode(m[1], shorts);
+    if (code) out.push({ code, home: m[2].toUpperCase() === 'H' });
+  }
+  return out.length ? out : null;
+}
+
+// Step 2: pick the player for every slot.
+// slot.strings = name readings, slot.fixtures = fixture reading (or null).
+export function resolveSlots(slots, data, startGw, lines = []) {
+  const rows = rowsOf(slots);
+  const sizes = rows.map(r => r.slots.length);
+  const posOf = new Map();
+  if (rows.length === 5 && sizes[0] === 1 && sizes[4] === 4 && sizes[1] + sizes[2] + sizes[3] === 10) {
+    [[1], [2], [3], [4]].forEach((p, i) => rows[i].slots.forEach(s => posOf.set(s, p)));
+    rows[4].slots.forEach((s, i) => posOf.set(s, i === 0 ? [1] : [2, 3, 4]));
+  } else if (rows.length === 4 && sizes[0] === 1 && sizes.reduce((a, b) => a + b, 0) === 11) {
+    rows.forEach((r, i) => r.slots.forEach(s => posOf.set(s, [i + 1])));
+  }
+  const pairs = [];
+  for (const s of slots) {
+    s.teams = s.fixtures ? teamsForFixtures(s.fixtures, data, startGw) : null;
+    const pos = posOf.get(s);
+    for (const p of data.players) {
+      if (pos && !pos.includes(p.pos)) continue;
+      const ns = nameScore(s.strings || [], p);
+      const teamOk = s.teams && s.teams.has(p.team);
+      if (ns < 0.45 && !teamOk) continue;
+      // the name counts most; the club and ownership settle close calls
+      pairs.push({ s, p, ns, score: ns + (teamOk ? 0.15 : 0) + p.own / 2000 });
+    }
+  }
+  pairs.sort((a, b) => b.score - a.score);
+  const count = { 1: 0, 2: 0, 3: 0, 4: 0 };
+  const used = new Set(), done = new Set(), picks = [];
+  for (const pr of pairs) {
+    if (done.has(pr.s) || used.has(pr.p.id) || count[pr.p.pos] >= QUOTA[pr.p.pos]) continue;
+    done.add(pr.s); used.add(pr.p.id); count[pr.p.pos]++;
+    picks.push({ id: pr.p.id, slot: pr.s, text: (pr.s.strings || [])[0] || '', conf: pr.ns });
+    if (picks.length === 15) break;
+  }
+  let method = 'slots';
+  if (picks.length < 15) {
+    // e.g. the Points screen (points instead of fixtures): fall back to any names in the text
+    method = picks.length ? 'slots+text' : 'text';
+    // only text inside the pitch area (not a sidebar)
+    let use = lines;
+    if (slots.length >= 5) {
+      const xs = slots.map(s => s.cx), h = slots[0].h;
+      const lo = Math.min(...xs) - h * 4, hi = Math.max(...xs) + h * 4;
+      use = lines.map(l => ({ ...l, text: (l.words || []).filter(w => (w.x0 + w.x1) / 2 > lo && (w.x0 + w.x1) / 2 < hi).map(w => w.text).join(' ') }));
+    }
+    for (const m of matchPlayers(use, data.players, undefined, data.teams)) {
+      if (picks.length === 15) break;
+      if (used.has(m.p.id) || count[m.p.pos] >= QUOTA[m.p.pos]) continue;
+      used.add(m.p.id); count[m.p.pos]++;
+      picks.push({ id: m.p.id, text: m.text, conf: m.score });
+    }
+  }
+  return { picks, ids: picks.map(p => p.id), rows: sizes, method };
+}
+
 // ---------- projection ----------
 
 export function makeModel(data) {
