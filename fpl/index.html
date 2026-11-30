@@ -1,0 +1,167 @@
+<!DOCTYPE html>
+<html lang="en">
+<head>
+<meta charset="utf-8">
+<meta name="viewport" content="width=device-width, initial-scale=1, viewport-fit=cover">
+<meta name="theme-color" content="#2a0a3d">
+<meta name="apple-mobile-web-app-capable" content="yes">
+<meta name="apple-mobile-web-app-status-bar-style" content="black-translucent">
+<title>FPL Scout</title>
+<link rel="icon" href="data:image/svg+xml,%3Csvg xmlns='http://www.w3.org/2000/svg' viewBox='0 0 64 64'%3E%3Crect width='64' height='64' rx='14' fill='%232a0a3d'/%3E%3Ccircle cx='32' cy='32' r='18' fill='%2300e58b'/%3E%3Cpath d='M32 18l6 10-6 6-6-6z' fill='%232a0a3d'/%3E%3C/svg%3E">
+<style>
+:root {
+  --bg: #1b0727; --panel: #2a0f3b; --panel2: #36154b; --line: #4a2563;
+  --text: #f6f0fa; --muted: #b8a6c6; --accent: #00e58b; --accent2: #04f5ff;
+  --warn: #ffb020; --bad: #ff4d6d; --good: #00e58b;
+  --pitch1: #1f7a3c; --pitch2: #23873f;
+}
+* { box-sizing: border-box; -webkit-tap-highlight-color: transparent; }
+html, body { margin: 0; background: var(--bg); color: var(--text); font: 15px/1.4 -apple-system, BlinkMacSystemFont, "Segoe UI", Roboto, sans-serif; }
+body { padding: env(safe-area-inset-top) 0 calc(env(safe-area-inset-bottom) + 24px); }
+.wrap { max-width: 760px; margin: 0 auto; padding: 0 14px; }
+header { display: flex; align-items: center; gap: 10px; padding: 14px 0 6px; }
+header h1 { font-size: 22px; margin: 0; letter-spacing: .3px; }
+header h1 span { color: var(--accent); }
+#dataStatus { font-size: 12px; color: var(--muted); margin-left: auto; text-align: right; }
+#dataStatus button { font-size: 12px; padding: 3px 8px; margin-top: 2px; }
+.card { background: var(--panel); border: 1px solid var(--line); border-radius: 14px; padding: 14px; margin: 12px 0; }
+.card h2 { font-size: 16px; margin: 0 0 10px; display: flex; align-items: center; gap: 8px; }
+.card h2 small { color: var(--muted); font-weight: 400; font-size: 12px; margin-left: auto; }
+button, .btn { font: inherit; border: 0; border-radius: 10px; padding: 10px 14px; background: var(--panel2); color: var(--text); cursor: pointer; }
+button.primary, .btn.primary { background: var(--accent); color: #12041b; font-weight: 700; }
+button:disabled { opacity: .5; cursor: default; }
+.drop { display: block; border: 2px dashed var(--line); border-radius: 14px; padding: 22px 12px; text-align: center; cursor: pointer; color: var(--muted); }
+.drop.over { border-color: var(--accent); }
+.drop b { color: var(--text); display: block; font-size: 17px; margin-bottom: 4px; }
+.drop input { display: none; }
+#preview { max-width: 100%; max-height: 260px; border-radius: 10px; display: none; margin: 10px auto 0; }
+.progress { height: 6px; background: var(--panel2); border-radius: 3px; overflow: hidden; margin-top: 10px; display: none; }
+.progress div { height: 100%; width: 0; background: var(--accent); transition: width .2s; }
+#ocrMsg { font-size: 13px; color: var(--muted); margin-top: 6px; min-height: 18px; }
+.posgroup { margin-top: 8px; }
+.posgroup > .lbl { font-size: 12px; color: var(--muted); text-transform: uppercase; letter-spacing: .6px; margin: 8px 0 4px; }
+.slot { display: flex; align-items: center; gap: 8px; padding: 7px 8px; background: var(--panel2); border-radius: 10px; margin-bottom: 5px; }
+.slot .nm { font-weight: 600; flex: 1; min-width: 0; overflow: hidden; text-overflow: ellipsis; white-space: nowrap; }
+.slot .nm small { color: var(--muted); font-weight: 400; }
+.slot .read { font-size: 11px; color: var(--muted); }
+.dot { width: 22px; height: 22px; border-radius: 50%; flex: none; border: 2px solid rgba(255,255,255,.6); }
+.row { display: flex; gap: 10px; flex-wrap: wrap; align-items: end; }
+.row label { font-size: 12px; color: var(--muted); display: flex; flex-direction: column; gap: 4px; flex: 1; min-width: 90px; }
+input, select { font: inherit; background: var(--panel2); color: var(--text); border: 1px solid var(--line); border-radius: 9px; padding: 9px 10px; width: 100%; }
+.go { width: 100%; margin-top: 12px; font-size: 17px; padding: 14px; }
+.tabs { display: flex; gap: 6px; position: sticky; top: 0; z-index: 5; background: var(--bg); padding: 8px 0; }
+.tabs button { flex: 1; padding: 9px 4px; font-size: 14px; }
+.tabs button.on { background: var(--accent); color: #12041b; font-weight: 700; }
+.stats { display: grid; grid-template-columns: repeat(auto-fit, minmax(150px, 1fr)); gap: 8px; }
+.stat { background: var(--panel2); border-radius: 10px; padding: 10px; }
+.stat .v { font-size: 22px; font-weight: 800; }
+.stat .k { font-size: 12px; color: var(--muted); }
+.plan { border-left: 4px solid var(--accent); }
+.move { display: flex; align-items: center; gap: 8px; padding: 9px; border-radius: 10px; background: var(--panel2); margin-bottom: 6px; flex-wrap: wrap; }
+.move .out { color: var(--bad); font-weight: 600; }
+.move .in { color: var(--good); font-weight: 600; }
+.move .gain { margin-left: auto; font-weight: 800; }
+.move .sub { width: 100%; font-size: 12px; color: var(--muted); }
+.pitch { background: repeating-linear-gradient(0deg, var(--pitch1) 0 40px, var(--pitch2) 40px 80px); border-radius: 12px; padding: 12px 4px; position: relative; border: 2px solid rgba(255,255,255,.25); }
+.pitch::before { content: ""; position: absolute; left: 50%; top: 0; width: 30%; height: 16%; transform: translateX(-50%); border: 2px solid rgba(255,255,255,.25); border-top: 0; }
+.line { display: flex; justify-content: space-evenly; margin: 10px 0; position: relative; }
+.pl { width: 19%; max-width: 92px; text-align: center; position: relative; }
+.shirt { width: 38px; height: 38px; margin: 0 auto; border-radius: 9px 9px 6px 6px; border: 2px solid rgba(255,255,255,.75); position: relative; }
+.shirt::before, .shirt::after { content: ""; position: absolute; top: 2px; width: 10px; height: 14px; background: inherit; border: inherit; border-radius: 4px; }
+.shirt::before { left: -11px; transform: rotate(20deg); }
+.shirt::after { right: -11px; transform: rotate(-20deg); }
+.pl .n { background: #fff; color: #1b0727; font-size: 11px; font-weight: 700; border-radius: 4px 4px 0 0; padding: 2px 2px; margin-top: 4px; white-space: nowrap; overflow: hidden; text-overflow: ellipsis; }
+.pl .x { background: #37003c; color: #fff; font-size: 11px; border-radius: 0 0 4px 4px; padding: 1px 2px; }
+.badge { position: absolute; top: -4px; right: 10%; background: #000; color: #fff; border: 2px solid #fff; border-radius: 50%; width: 20px; height: 20px; font-size: 11px; font-weight: 800; line-height: 16px; z-index: 2; }
+.badge.v { background: #555; }
+.flag { position: absolute; top: -4px; left: 10%; background: var(--warn); color: #000; border-radius: 50%; width: 18px; height: 18px; font-size: 12px; font-weight: 800; line-height: 18px; z-index: 2; }
+.flag.bad { background: var(--bad); color: #fff; }
+.benchrow { display: flex; justify-content: space-evenly; background: rgba(0,0,0,.25); border-radius: 10px; padding: 10px 4px; margin-top: 8px; }
+.formation { text-align: center; font-weight: 800; font-size: 18px; margin-bottom: 4px; }
+.prow { padding: 9px 0; border-top: 1px solid var(--line); }
+.prow:first-child { border-top: 0; }
+.ptop { display: flex; align-items: center; gap: 8px; }
+.pinfo { flex: 1; min-width: 0; }
+.pnum { text-align: right; font-size: 16px; }
+.fxrow { display: flex; gap: 3px; margin: 5px 0 0 30px; overflow-x: auto; }
+.fxrow .fx { margin: 0; flex: none; }
+.fx { display: inline-block; min-width: 34px; text-align: center; font-size: 10px; font-weight: 700; padding: 2px 3px; border-radius: 4px; margin: 1px; }
+.f1, .f2 { background: #01fc7a; color: #1b0727; }
+.f3 { background: #e7e7e7; color: #1b0727; }
+.f4 { background: #ff1751; color: #fff; }
+.f5 { background: #80072d; color: #fff; }
+.f0 { background: transparent; color: var(--muted); border: 1px dashed var(--line); }
+.chip { font-size: 11px; font-weight: 700; padding: 2px 7px; border-radius: 20px; white-space: nowrap; }
+.chip.sell { background: var(--bad); color: #fff; }
+.chip.watch { background: var(--warn); color: #000; }
+.chip.keep { background: var(--panel2); color: var(--text); }
+.chip.star { background: var(--accent); color: #12041b; }
+.why { font-size: 11px; color: var(--muted); }
+.note { font-size: 12px; color: var(--muted); }
+.warnbox { background: rgba(255,176,32,.12); border: 1px solid var(--warn); border-radius: 10px; padding: 8px 10px; font-size: 13px; margin: 8px 0; }
+.hidden { display: none !important; }
+details summary { cursor: pointer; color: var(--muted); font-size: 13px; }
+</style>
+</head>
+<body>
+<div class="wrap">
+  <header>
+    <h1>FPL <span>Scout</span></h1>
+    <div id="dataStatus">Loading player data…</div>
+  </header>
+
+  <div class="card">
+    <h2>1. Upload your team <small>Pick Team screen</small></h2>
+    <label class="drop" id="drop">
+      <b>📷 Choose screenshot</b>
+      In the FPL app or website open <b style="display:inline;font-size:inherit">Pick Team</b>, take a screenshot showing the whole pitch and bench, then pick it here.
+      <input type="file" id="file" accept="image/*">
+    </label>
+    <img id="preview" alt="Your screenshot">
+    <div class="progress" id="prog"><div></div></div>
+    <div id="ocrMsg"></div>
+  </div>
+
+  <div class="card" id="squadCard">
+    <h2>2. Your squad <small id="squadCount">0/15</small></h2>
+    <div id="squad"></div>
+  </div>
+
+  <div class="card">
+    <h2>3. Your options</h2>
+    <div class="row">
+      <label>Money in bank (£m)<input id="bank" type="number" step="0.1" min="0" value="0.0" inputmode="decimal"></label>
+      <label>Free transfers<select id="ft"><option>0</option><option selected>1</option><option>2</option><option>3</option><option>4</option><option>5</option></select></label>
+      <label>Look ahead<select id="horizon"><option value="1">1 GW</option><option value="3">3 GWs</option><option value="5" selected>5 GWs</option><option value="8">8 GWs</option></select></label>
+    </div>
+    <button class="primary go" id="analyse" disabled>Analyse my team</button>
+    <div class="note" style="margin-top:6px">Selling prices are taken as the current price. If a player's price has gone up since you bought them, your real selling price may be a little lower.</div>
+  </div>
+
+  <div id="results" class="hidden">
+    <div class="tabs">
+      <button data-tab="sum" class="on">Summary</button>
+      <button data-tab="xi">Lineup</button>
+      <button data-tab="tr">Transfers</button>
+      <button data-tab="sq">Players</button>
+    </div>
+    <div data-pane="sum"></div>
+    <div data-pane="xi" class="hidden"></div>
+    <div data-pane="tr" class="hidden"></div>
+    <div data-pane="sq" class="hidden"></div>
+  </div>
+
+  <div class="card">
+    <details>
+      <summary>Settings &amp; help</summary>
+      <p class="note">The screenshot is read on your phone. Nothing is uploaded. Each player's label is found on the pitch, then the name and next fixture under it are read; the fixture tells which club the player is at, so even a half-read name is matched to the right player. Player stats and fixtures come from the official Fantasy Premier League data. The FPL site doesn't let other websites read it directly, so it is fetched through a public CORS proxy. If loading fails, try again later or enter your own proxy below (the FPL address is added to the end).</p>
+      <label class="note">Custom proxy prefix<input id="proxy" placeholder="https://my-proxy.example/?url="></label>
+      <p class="note">How the points are guessed: recent form, points per game, FPL's own expected points and expected goal involvement (xGI), adjusted for how often the player starts, injury news and fixture difficulty. It is a guide, not a promise.</p>
+    </details>
+  </div>
+</div>
+
+<script src="ocr/tesseract.min.js"></script>
+<script type="module" src="app.js"></script>
+</body>
+</html>

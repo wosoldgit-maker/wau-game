@@ -172,3 +172,41 @@ A multiplication visualizer for kids in `darab/index.html`. It shows what "3 × 
 Sound uses the phone's Malay voice (Indonesian if there is no Malay one) and can be turned off with 🔊.
 
 Play it at `/darab/` on the same site, for example https://wosoldgit-maker.github.io/wau-game/darab/
+
+---
+
+# FPL Scout
+
+A Fantasy Premier League helper in `fpl/`. Upload a screenshot of your team and it suggests your best lineup, captain and transfers.
+
+**How to use**
+1. In the FPL app or website, open **Pick Team** and take a screenshot showing the whole pitch and the bench.
+2. Press **📷 Choose screenshot** and pick it (or paste / drag it in). All 15 players are read from the screenshot; there is nothing to type or pick by hand.
+3. Enter your money in the bank (read from the screenshot when it shows it), free transfers and how many gameweeks to look ahead, then press **Analyse my team**.
+
+**How the screenshot is read** (on the phone, nothing is uploaded)
+1. The whole page is read a few times, cleaned in different ways, to find the player labels: each one has a next-fixture line such as "CHE (H)".
+2. The pitch layout fills any label that wasn't found: the goalkeeper is in the middle, each row is spread evenly, and there are 4 on the bench.
+3. Each label's name and fixture are cut out, enlarged, turned into clean black-on-white text and read again one at a time.
+4. The fixture gives the player's club ("CHE (H)" = the team at home to Chelsea) and the row gives the position, so a name that is cut short ("Dewsbury-…") or half read still matches the right player.
+
+**What you get**
+- **Summary**: the recommended move for the next gameweek (save the transfer, make 1, or make 2 even with a −4 hit), expected points, best formation, captain, and players with injury or suspension news.
+- **Lineup**: the best formation (3-4-3, 4-4-2, 5-3-2 …) drawn on a pitch with captain, vice-captain and bench order.
+- **Transfers**: the best single and double transfers within your budget, keeping the 3-per-club rule, with points gained over the next gameweeks.
+- **Players**: every player's next fixtures (coloured by difficulty), expected points and a Sell / Watch / Keep / Star verdict.
+
+**How the points are guessed:** recent form, points per game, FPL's own expected points (ep_next) and expected goal involvement (xGI), adjusted for how often the player starts, injury news and fixture difficulty. It is a guide, not a promise.
+
+**Data:** player stats and fixtures come from the official FPL API. The FPL site does not let other websites read it, so the page fetches it through a public CORS proxy (corsproxy.io, allorigins, codetabs) and keeps a copy on the phone for 3 hours. You can set your own proxy under **Settings & help**. If a file `fpl/data.json` (made by `slimFplData` in `fpl/slim.js`) is put next to the page, it is used first.
+
+**Text reading:** Tesseract.js 6.0.1 with tesseract.js-core 6.1.2 (Apache-2.0) and the English model are copied into `fpl/ocr/`, so no CDN is needed.
+
+- `fpl/engine.js`: finding player slots, matching names, points model, best XI and transfer search (no page code, can run in Node)
+- `fpl/reader.js`: image clean-up and text reading with Tesseract
+- `fpl/app.js`: the page: loading data, reading the screenshot and showing the results
+- `fpl/slim.js`: shrinks the FPL API data to what the app needs
+
+Selling prices are taken as the current price; your real selling price can be a little lower if a player's price has risen since you bought them.
+
+Use it at `/fpl/` on the same site, for example https://wosoldgit-maker.github.io/wau-game/fpl/
