@@ -1,5 +1,5 @@
 import { slimFplData } from './slim.js';
-import { POS, QUOTA, norm, findBank, makeModel, analyse } from './engine.js';
+import { POS, QUOTA, norm, findBank, makeModel, analyse, bestXI } from './engine.js';
 import { getWorker, loadImage, readSquadImage } from './reader.js';
 
 const $ = s => document.querySelector(s);
@@ -241,7 +241,21 @@ function fxChips(fixtures) {
     : '<span class="fx f0">—<br>blank</span>').join('');
 }
 
+// every suggested move, so the lineup can be shown after any of them
+let moves = [], lastResult = null, lineupView = { mode: 'now', move: 0 };
+
+function moveLabel(m) {
+  return m.outs.map(e => e.p.web).join(' + ') + ' ➜ ' + m.ins.map(e => e.p.web).join(' + ');
+}
+
+// best XI for the squad after a move (outs replaced by ins)
+function lineupAfter(r, m) {
+  const out = new Set(m.outs.map(e => e.p.id));
+  return bestXI(r.squad.filter(e => !out.has(e.p.id)).concat(m.ins), 0);
+}
+
 function moveHtml(m, r, n) {
+  const idx = moves.indexOf(m);
   const hit = Math.max(0, n - r.ft) * 4;
   const outs = m.outs.map(e => `<span class="out">${esc(e.p.web)}</span>`).join(' + ');
   const ins = m.ins.map(e => `<span class="in">${esc(e.p.web)}</span>`).join(' + ');
@@ -250,22 +264,82 @@ function moveHtml(m, r, n) {
     return `${esc(o.p.web)} ${price(o.p.cost)} · ${f1(o.sum)} pts → ${esc(e.p.web)} (${tShort(e.p.team)}) ${price(e.p.cost)} · ${f1(e.sum)} pts`;
   }).join('<br>');
   return `<div class="move">${outs} ➜ ${ins}<span class="gain" style="color:${m.gain - hit > 0 ? 'var(--good)' : 'var(--muted)'}">+${f1(m.gain)}${hit ? ` <small>(−${hit})</small>` : ''}</span>
-    <div class="sub">${detail}<br>Bank after: ${price(m.bankAfter)}</div></div>`;
+    <div class="sub">${detail}<br>Bank after: ${price(m.bankAfter)}</div>
+    ${idx >= 0 ? `<button class="seeXI" data-move="${idx}">⚽ See lineup after this</button>` : ''}</div>`;
 }
 
-function playerCard(e, r, lineup) {
+function playerCard(e, r, lineup, isNew = false) {
   const p = e.p;
   const cap = lineup.captain === e ? '<div class="badge">C</div>' : lineup.vice === e ? '<div class="badge v">V</div>' : '';
   const flag = p.status !== 'a' ? `<div class="flag ${p.status === 'd' ? '' : 'bad'}" title="${esc(p.news)}">!</div>` : '';
   const next = model.fx.get(p.team + ':' + r.startGw) || [];
   const opp = next.length ? next.map(f => tShort(f.opp) + (f.home ? ' (H)' : ' (A)')).join(', ') : 'No game';
   const col = CLUB[tShort(p.team)] || [clubColor(p.team), '#fff'];
-  return `<div class="pl">${cap}${flag}<div class="shirt" style="background:${col[0]};border-color:${col[1]}"></div>
+  return `<div class="pl${isNew ? ' new' : ''}">${cap}${flag}${isNew ? '<div class="inb">IN</div>' : ''}<div class="shirt" style="background:${col[0]};border-color:${col[1]}"></div>
     <div class="n">${esc(p.web)}</div><div class="x">${f1(e.proj[0] || 0)} · ${opp}</div></div>`;
 }
 
+function pitchHtml(r, Lx, newIds) {
+  const rows = [1, 2, 3, 4].map(pos => Lx.xi.filter(e => e.p.pos === pos));
+  const card = e => playerCard(e, r, Lx, newIds.has(e.p.id));
+  return `<div class="pitch">${rows.map(row => `<div class="line">${row.map(card).join('')}</div>`).join('')}</div>
+    <div class="benchrow">${Lx.bench.map(card).join('')}</div>`;
+}
+
+function renderLineup() {
+  const r = lastResult;
+  const L = r.lineup;
+  const after = lineupView.mode === 'after' && moves.length;
+  const m = after ? moves[lineupView.move] : null;
+  const Lx = m ? lineupAfter(r, m) : L;
+  const newIds = new Set(m ? m.ins.map(e => e.p.id) : []);
+  const hit = m ? Math.max(0, m.ins.length - r.ft) * 4 : 0;
+  const changes = [];
+  if (m) {
+    if ((L.formation || []).join() !== (Lx.formation || []).join()) changes.push(`Formation ${L.formation?.join('-')} ➜ <b>${Lx.formation?.join('-')}</b>`);
+    if (L.captain !== Lx.captain) changes.push(`Captain ${esc(L.captain?.p.web)} ➜ <b>${esc(Lx.captain?.p.web)}</b>`);
+  }
+  const opts = moves.map((mv, i) => `<option value="${i}"${i === lineupView.move ? ' selected' : ''}>${mv === r.plan.move ? '🧠 Recommended: ' : ''}${esc(moveLabel(mv))}</option>`).join('');
+  $('[data-pane="xi"]').innerHTML = `<div class="card">
+    <div class="seg">
+      <button data-view="now" class="${after ? '' : 'on'}">Current team</button>
+      <button data-view="after" class="${after ? 'on' : ''}"${moves.length ? '' : ' disabled'}>After transfers</button>
+    </div>
+    ${after ? `<select id="moveSel">${opts}</select>
+      <div class="compare">GW${r.startGw}: <b>${f1(L.total)}</b> ➜ <b style="color:var(--good)">${f1(Lx.total)}</b> pts${hit ? ` (−${hit} hit)` : ''}${changes.length ? '<br>' + changes.join(' · ') : ''}</div>` : ''}
+    <div class="formation">${Lx.formation ? Lx.formation.join('-') : ''} <small class="note">${after ? 'after transfers' : 'current team'}, GW${r.startGw} · ${f1(Lx.total)} pts</small></div>
+    ${pitchHtml(r, Lx, newIds)}
+    <p class="note">Number under each name = expected points for GW${r.startGw}. Bench is in the order FPL should bring players on. C = captain, V = vice-captain, ! = injury or suspension news${after ? ', IN = new signing' : ''}.</p></div>`;
+}
+
+$('[data-pane="xi"]').addEventListener('click', e => {
+  const b = e.target.closest('[data-view]');
+  if (!b || b.disabled) return;
+  lineupView.mode = b.dataset.view;
+  renderLineup();
+});
+$('[data-pane="xi"]').addEventListener('change', e => {
+  if (e.target.id !== 'moveSel') return;
+  lineupView.move = +e.target.value;
+  renderLineup();
+});
+document.getElementById('results').addEventListener('click', e => {
+  const b = e.target.closest('.seeXI');
+  if (!b) return;
+  lineupView = { mode: 'after', move: +b.dataset.move };
+  renderLineup();
+  showTab('xi');
+  $('#results').scrollIntoView({ behavior: 'smooth', block: 'start' });
+});
+
 function renderResults(r) {
   const L = r.lineup;
+  lastResult = r;
+  moves = [];
+  if (r.plan.move) moves.push(r.plan.move);
+  for (const m of [...r.singles, ...r.doubles]) if (!moves.includes(m)) moves.push(m);
+  lineupView = { mode: r.plan.move ? 'after' : 'now', move: 0 };
+  const LA = r.plan.move ? lineupAfter(r, r.plan.move) : null;
   const planText = (() => {
     const pl = r.plan;
     if (pl.kind === 'roll') return `<b>Save your transfer.</b> No move adds enough points over the next ${r.horizon} gameweeks to be worth it${r.singles[0] ? ` (best was +${f1(r.singles[0].gain)}: ${esc(r.singles[0].outs[0].p.web)} ➜ ${esc(r.singles[0].ins[0].p.web)})` : ''}. ${r.ft < 5 ? 'You will have ' + Math.min(5, r.ft + 1) + ' free transfers next week.' : ''}`;
@@ -284,9 +358,9 @@ function renderResults(r) {
     ${warns.map(w => `<div class="warnbox">${w}</div>`).join('')}
     <div class="card plan"><h2>🧠 Recommended for GW${r.startGw}</h2>${planText}</div>
     <div class="stats">
-      <div class="stat"><div class="v">${f1(L.total)}</div><div class="k">Expected points GW${r.startGw} (best XI + captain)</div></div>
-      <div class="stat"><div class="v">${L.formation ? L.formation.join('-') : '—'}</div><div class="k">Best formation</div></div>
-      <div class="stat"><div class="v">${L.captain ? esc(L.captain.p.web) : '—'}</div><div class="k">Captain (vice: ${L.vice ? esc(L.vice.p.web) : '—'})</div></div>
+      <div class="stat"><div class="v">${f1(L.total)}${LA ? ` <span class="arrow">➜ ${f1(LA.total)}</span>` : ''}</div><div class="k">Expected points GW${r.startGw} (best XI + captain)${LA ? ', now ➜ after transfers' : ''}</div></div>
+      <div class="stat"><div class="v">${L.formation ? L.formation.join('-') : '—'}${LA && LA.formation ? ` <span class="arrow">➜ ${LA.formation.join('-')}</span>` : ''}</div><div class="k">Best formation${LA ? ', now ➜ after transfers' : ''}</div></div>
+      <div class="stat"><div class="v">${esc((LA || L).captain?.p.web || '—')}</div><div class="k">Captain (vice: ${esc((LA || L).vice?.p.web || '—')})</div></div>
       <div class="stat"><div class="v">${price(r.value + r.bank)}</div><div class="k">Team value incl. bank ${price(r.bank)}</div></div>
     </div>
     <div class="card"><h2>⚠️ Problems</h2>${sells.length || news.length ? '' : '<div class="note">No injuries or suspensions. Nobody needs selling right now.</div>'}
@@ -295,12 +369,7 @@ function renderResults(r) {
       ${weak.length ? `<div class="note" style="margin-top:8px">Weakest for the next ${r.horizon} GW${r.horizon > 1 ? 's' : ''}: ${weak.map(x => `<b>${esc(x.e.p.web)}</b> (${f1(x.e.sum)})`).join(', ')}</div>` : ''}
     </div>`;
 
-  // lineup
-  const rows = [1, 2, 3, 4].map(pos => L.xi.filter(e => e.p.pos === pos));
-  $('[data-pane="xi"]').innerHTML = `<div class="card"><div class="formation">${L.formation ? L.formation.join('-') : ''} <small class="note">for GW${r.startGw}</small></div>
-    <div class="pitch">${rows.map(row => `<div class="line">${row.map(e => playerCard(e, r, L)).join('')}</div>`).join('')}</div>
-    <div class="benchrow">${L.bench.map(e => playerCard(e, r, L)).join('')}</div>
-    <p class="note">Number under each name = expected points for GW${r.startGw}. Bench is in the order FPL should bring players on. C = captain, V = vice-captain, ! = injury or suspension news.</p></div>`;
+  renderLineup();
 
   // transfers
   const fmtList = (list, n) => list.length ? list.map(m => moveHtml(m, r, n)).join('') : '<div class="note">No transfer found within your budget.</div>';
