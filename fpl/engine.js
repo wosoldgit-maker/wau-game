@@ -151,8 +151,10 @@ export function findBank(text) {
 const nameKeys = p => {
   const parts = String(p.web).split(/[.\s]+/).filter(Boolean);
   return [...new Set([norm(p.web), norm(parts[parts.length - 1]), norm(p.second), norm(p.first + p.second),
-    ...String(p.second).split(/[\s-]+/).map(norm)])].filter(k => k.length >= 3);
+    ...String(p.second).split(/[\s-]+/).map(norm).filter(k => !PARTICLES.has(k))])].filter(k => k.length >= 3);
 };
+// "van", "de", "dos"…: on their own they don't name anyone
+const PARTICLES = new Set(['van', 'von', 'den', 'der', 'dos', 'das', 'del', 'della', 'ten', 'ter', 'ben', 'bin', 'abu', 'mac']);
 
 // How well a read string fits a player, 0..1
 export function nameScore(strings, p) {
@@ -243,24 +245,43 @@ function mergeAnchors(anchors) {
   return slots;
 }
 
-// Clubs that could play the shown fixture(s).
-function teamsForFixtures(fixtures, data, startGw) {
+// Clubs that could play the shown fixture(s) in gameweek gw.
+function teamsForFixtures(fixtures, data, gw) {
   const byShort = new Map(data.teams.map(t => [t.short.toUpperCase(), t.id]));
-  for (const gw of [startGw, startGw + 1, startGw - 1, startGw + 2]) {
-    let set = null;
-    for (const f of fixtures) {
-      const opp = byShort.get(f.code);
-      const found = new Set();
-      for (const [ev, h, a] of data.fixtures) {
-        if (ev !== gw) continue;
-        if (f.home && a === opp) found.add(h);
-        if (!f.home && h === opp) found.add(a);
-      }
-      set = set ? new Set([...set].filter(x => found.has(x))) : found;
+  let set = null;
+  for (const f of fixtures) {
+    const opp = byShort.get(f.code);
+    const found = new Set();
+    for (const [ev, h, a] of data.fixtures) {
+      if (ev !== gw) continue;
+      if (f.home && a === opp) found.add(h);
+      if (!f.home && h === opp) found.add(a);
     }
-    if (set && set.size) return set;
+    set = set ? new Set([...set].filter(x => found.has(x))) : found;
   }
-  return null;
+  return set && set.size ? set : null;
+}
+
+// Which gameweek the screenshot shows: the one whose fixtures fit the most
+// labels, preferring the "Gameweek N" heading and then the next gameweek.
+// null when no gameweek fits most of them.
+export function screenshotGw(slots, data, startGw, lines = []) {
+  const withFix = slots.filter(s => s.fixtures && s.fixtures.length);
+  const gws = [...new Set(data.fixtures.map(f => f[0]))];
+  if (!withFix.length || !gws.length) return startGw;
+  let heading = null;
+  for (const l of lines) {
+    const m = /game\s*week\s*(\d{1,2})\b/i.exec(l.text || '');
+    if (m && gws.includes(+m[1])) { heading = +m[1]; break; }
+  }
+  let best = startGw, bestKey = -1;
+  for (const gw of gws) {
+    const fit = withFix.filter(s => teamsForFixtures(s.fixtures, data, gw)).length;
+    const key = fit * 1000 + (gw === heading ? 500 : 0) + (gw === startGw ? 100 : 0) - Math.abs(gw - startGw);
+    if (key > bestKey) { bestKey = key; best = gw; }
+  }
+  // fixtures that fit no gameweek well (e.g. misread): don't use them as club clues
+  return Math.floor(bestKey / 1000) >= Math.max(2, withFix.length * 0.6) ? best : null;
 }
 
 export function rowsOf(slots) {
@@ -450,9 +471,10 @@ export function resolveSlots(slots, data, startGw, lines = []) {
   } else if (rows.length === 4 && sizes[0] === 1 && sizes.reduce((a, b) => a + b, 0) === 11) {
     rows.forEach((r, i) => r.slots.forEach(s => posOf.set(s, [i + 1])));
   }
+  const gw = screenshotGw(slots, data, startGw, lines);
   const pairs = [];
   for (const s of slots) {
-    s.teams = s.fixtures ? teamsForFixtures(s.fixtures, data, startGw) : null;
+    s.teams = s.fixtures && gw != null ? teamsForFixtures(s.fixtures, data, gw) : null;
     const pos = posOf.get(s);
     for (const p of data.players) {
       if (pos && !pos.includes(p.pos)) continue;
@@ -490,7 +512,7 @@ export function resolveSlots(slots, data, startGw, lines = []) {
       picks.push({ id: m.p.id, text: m.text, conf: m.score });
     }
   }
-  return { picks, ids: picks.map(p => p.id), rows: sizes, method };
+  return { picks, ids: picks.map(p => p.id), rows: sizes, method, gw };
 }
 
 // ---------- projection ----------

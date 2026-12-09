@@ -249,6 +249,11 @@ function nameStrings(texts) {
       // "ß" is often read as "B" (Groß -> GroB)
       if (/[a-z]B/.test(x)) out.add(norm(x.replace(/([a-z])B/g, '$1ss')));
     }
+    // ...or as "f3", "fi", "13", "8", "}" or "l}": try "ss" in its place
+    for (const raw of lines.flatMap(l => l.split(/\s+/))) {
+      const m = /^([A-Za-zÀ-ž]{2,}?)(f3|fs|fi|f|13|8|l\}|\}|\$|3)$/.exec(raw.replace(/[|'".,;:!]+$/, ''));
+      if (m) out.add(norm(m[1] + 'ss'));
+    }
     for (let i = 0; i + 1 < toks.length; i++) out.add(norm(toks[i] + toks[i + 1]));
     out.add(norm(toks.join('')));
   }

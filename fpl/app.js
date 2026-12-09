@@ -146,7 +146,7 @@ async function readScreenshot(file) {
     save();
     renderSquad();
     if (r.ids.length === 15) {
-      setP(1, '✅ Read all 15 players from your screenshot.');
+      setP(1, '✅ Read all 15 players from your screenshot.' + (r.gw && r.gw < model.startGw ? ` (It's from GW${r.gw}; advice is for GW${model.startGw}. If you've made transfers since, upload a new screenshot.)` : ''));
       $('#squadCard').scrollIntoView({ behavior: 'smooth', block: 'start' });
     } else {
       setP(1, `⚠️ Only ${r.ids.length} of 15 players could be read. Please upload a screenshot of the Pick Team page showing the whole pitch and bench.`);
