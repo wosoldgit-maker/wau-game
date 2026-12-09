@@ -33,7 +33,7 @@ export function slimFplData(bootstrap, fixtures) {
     own: num(p.selected_by_percent),
   })).filter(p => p.pos >= 1 && p.pos <= 4);
   const fx = fixtures
-    .filter(f => !f.finished && f.event != null)
+    .filter(f => f.event != null) // past ones too: an older screenshot's fixtures tell its clubs
     .map(f => [f.event, f.team_h, f.team_a, f.team_h_difficulty, f.team_a_difficulty]);
   return { updated: new Date().toISOString(), events, teams, players, fixtures: fx };
 }
